@@ -1,80 +1,46 @@
 pipeline {
-  agent any
-
-  options {
-    timestamps()
-    disableConcurrentBuilds()
-  }
-
-  triggers { githubPush() }
-
-  environment {
-    COMPOSE_FILE = 'docker-compose-jenkins.yml'
-  }
-
-  stages {
-    stage('Checkout') {
-      steps { checkout scm }
+    agent any
+    triggers { githubPush() }
+    options { disableConcurrentBuilds() }
+    environment {
+        IMAGE = 'fizzahfarooq/civicai'
+        KUBECONFIG = '/var/lib/jenkins/.kube/config'
     }
-
-    stage('Install dependencies (in container)') {
-      steps {
-        script {
-          docker.image('node:20-slim').inside('-e HOME=/tmp') {
-            sh 'npm ci --omit=dev'
-          }
+    stages {
+        stage('Choose alert receiver') {
+            steps {
+                // MY_EMAIL, MY_GITHUB and EVALUATOR_EMAIL are Jenkins global variables,
+                // so no address is written in this repository.
+                sh '''
+                    AUTHOR=$(git log -1 --pretty=%ae)
+                    case "$AUTHOR" in
+                        "$MY_EMAIL"|*"$MY_GITHUB"@users.noreply.github.com) TO="$MY_EMAIL" ;;
+                        *) TO="${EVALUATOR_EMAIL:-$MY_EMAIL}" ;;
+                    esac
+                    /opt/monitoring/set-receiver.sh "$TO"
+                '''
+            }
         }
-      }
+        stage('Build and push') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub',
+                        usernameVariable: 'DU', passwordVariable: 'DP')]) {
+                    sh '''
+                        echo "Delay in this commit: $(cat RESPONSE_DELAY)"
+                        docker build -t "$IMAGE:a4-$BUILD_NUMBER" .
+                        echo "$DP" | docker login -u "$DU" --password-stdin
+                        docker push "$IMAGE:a4-$BUILD_NUMBER"
+                    '''
+                }
+            }
+        }
+        stage('Deploy') {
+            steps {
+                sh '''
+                    kubectl set image deployment/web web="$IMAGE:a4-$BUILD_NUMBER"
+                    kubectl rollout status deployment/web --timeout=180s
+                '''
+            }
+        }
     }
-
-    stage('Deploy with docker compose') {
-      steps {
-        sh 'docker compose -f $COMPOSE_FILE up -d --force-recreate'
-      }
-    }
-
-    stage('Verify') {
-      steps {
-        sh '''
-          for i in $(seq 1 30); do
-            if curl -fs http://localhost:8082/ > /dev/null; then echo "App is up"; exit 0; fi
-            sleep 5
-          done
-          docker compose -f $COMPOSE_FILE logs --tail 50
-          exit 1
-        '''
-      }
-    }
-  }
-
-  post {
-    always {
-      script {
-        def email = 'fizzahfarooq1064@gmail.com'
-        def name  = 'there'
-        try {
-          def e = sh(script: 'git log -1 --pretty=format:%ae', returnStdout: true).trim()
-          def n = sh(script: 'git log -1 --pretty=format:%an', returnStdout: true).trim()
-          if (e && !e.contains('noreply.github.com')) { email = e }
-          if (n) { name = n }
-        } catch (err) { echo "Could not read commit author: ${err}" }
-
-        emailext(
-          to: email,
-          subject: "CivicAI Pipeline: ${currentBuild.currentResult} (#${env.BUILD_NUMBER})",
-          mimeType: 'text/plain',
-          body: """Hello ${name},
-
-Build result: ${currentBuild.currentResult}
-
-Job: ${env.JOB_NAME}
-Build: ${env.BUILD_URL}
-App (Part-II): http://51.21.91.11:8082
-
-Please review the Jenkins console output for details.
-"""
-        )
-      }
-    }
-  }
 }

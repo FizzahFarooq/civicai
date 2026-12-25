@@ -1,0 +1,18 @@
+global:
+  smtp_smarthost: smtp.gmail.com:587
+  smtp_from: SENDER_GMAIL
+  smtp_auth_username: SENDER_GMAIL
+  smtp_auth_password_file: /etc/alertmanager/gmail_app_password
+
+route:
+  receiver: email
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+
+receivers:
+  - name: email
+    email_configs:
+      - to: __ALERT_TO__
+        send_resolved: true

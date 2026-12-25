@@ -2,6 +2,7 @@ require('dotenv').config({ quiet: true });
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
+const fs = require('fs');
 const crypto = require('crypto');
 
 const { db, init, close, addEvent } = require('./db');
@@ -33,6 +34,12 @@ const root = path.join(__dirname, '..');
 app.use('/vendor/leaflet', express.static(path.join(root, 'node_modules/leaflet/dist')));
 app.use('/vendor/fonts', express.static(path.join(root, 'node_modules/@fontsource')));
 app.use('/uploads', express.static(path.join(root, 'uploads'), { maxAge: '7d', index: false }));
+// Assignment 4: /healthz answers at once (Kubernetes checks it), "/" waits RESPONSE_DELAY seconds
+app.get('/healthz', (req, res) => res.send('ok'));
+app.get('/', (req, res) => {
+  const seconds = Number(fs.readFileSync(path.join(root, 'RESPONSE_DELAY'), 'utf8').trim()) || 0;
+  setTimeout(() => res.sendFile(path.join(root, 'public', 'index.html')), seconds * 1000);
+});
 app.use(express.static(path.join(root, 'public')));
 
 // ---------- helpers ----------
